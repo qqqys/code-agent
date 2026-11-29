@@ -1249,77 +1249,152 @@
       definition:
         '组织统一控制登录方式、成员权限、模型范围、配置优先级和本地客户端策略。',
       includes: [
-        'SSO、Workspace 与组织账号',
-        'Managed/System settings',
-        '强制登录、模型和域名策略',
+        'SSO、Workspace、组织账号与成员角色、用户组',
+        '受管或系统设置层的文件位置、投递通道与优先级',
+        '强制登录、模型可见性、权限规则与客户端使用开关',
       ],
       excludes: [
         '产品价格与采购比较',
         '未公开的内部控制台功能',
         '一般个人配置',
+        '云端数据保留与合规条款的具体内容',
       ],
       facts: [
-        'Claude Code 和 Codex 都公开了可强制登录方式、组织/Workspace 与托管配置的企业控制。',
-        'Qoder Teams 公开 SAML SSO、域名和管理台；其 Custom Model BYOK 不适用于 Teams。',
-        'Qwen Code 有机器级系统 Settings，但当前没有与前三者等价的 CLI 自带统一 SSO 管理层；Kimi Code 公共 CLI 文档也未列 Managed/SSO 策略。',
+        '产品自带的组织策略层只有三家公开：Claude Code 的受管设置有 server-managed、MDM/注册表、系统目录文件与 HKCU 回退四条投递通道并排在 `--settings` 之上，Codex 用系统 `requirements.toml` 加云端 Agent Security requirements，Qoder CLI 在 `cli/settings-reference` 里把 managed policy 排在 `--settings` 之后。Qwen Code 只有操作系统层的 `system-defaults.json` 与 `settings.json` 两个文件，Kimi Code 官方配置文档只有用户级与项目级两层。',
+        '三家都区分“强制”与“起始默认值”：Claude 的锁是 `availableModels`、`deniedModels` 等只有受管来源能设的键，受管 `model` 只是起始默认；Codex 明写 Requirements 是用户不能覆盖的约束而 Configuration defaults 可覆盖，遗留 `managed_config.toml` 只在启动时套用；Qoder 的 `allowManagedPermissionRulesOnly` 打开后只用策略下发的权限规则。',
+        '“成员能不能用这个客户端”是三套不同机制：Codex 由 Workspace 开关 `Allow members to use Codex locally`（合并工作区为 `Allow members to use Codex and Work Locally`）控制，Qoder 由角色权限表的 `Use the client` 行加 CLI 1.1.101 的按用户组企业策略控制，Claude Code 没有单独的客户端使用开关，而是靠 `enforceAnthropicSignIn`、`forceLoginOrgUUID` 与 `forceLoginMethod` 把会话约束到组织身份。',
+        '按用户组细分策略的粒度各不相同：Qoder Enterprise 的官方模型可见性有 `Available to selected groups`，CLI 1.1.101 也按指定用户组开关 CLI 使用权限；Codex 自定义角色按功能给 Default/On/Off 且多角色叠加取并；Claude 的受管文件与 MDM 是整机一份策略，要给不同组不同策略需分别部署文件或描述文件，Enterprise 计划另可用 server-managed settings 给每组自己的配置，自建 Claude apps gateway 则按 IdP 分组下发。',
+        '策略生效的 Surface 都有边界：Claude 的 Anthropic 托管云会话不读设备 MDM 或文件、Cowork 会话从不拉取 claude.ai 控制台的 server-managed settings、Claude Tag 会话不接收 server-managed settings；Codex 的插件市场来源限制只作用于支持该操作的本地客户端，不控制 Web 与移动端也不给 IDE 扩展加插件；Qoder 的 Mobile & Web 开关只管远程任务能力、与 CLI 使用权限是不同开关。',
       ],
       products: {
         claude: {
-          entry: 'Claude Team/Enterprise、SSO、Managed settings、server-managed settings。',
-          mechanism: '组织可强制登录方法、组织 UUID、模型集合、权限与配置。',
-          behavior: 'Managed 层高于用户和项目 Settings，并可由服务端下发。',
-          scope: '组织、设备、系统、用户和项目多层。',
-          persistence: '本地 Managed 文件或服务端托管策略跨会话生效。',
-          automation: '管理员通过设备管理、配置部署或服务端策略统一客户端。',
-          security: '支持 SSO、最小模型集合、网关和凭据辅助程序。',
-          conditions: '可用策略依 Team/Enterprise 计划与部署方式。',
-          sources: ['claude-auth', 'claude-managed-settings', 'claude-settings'],
+          entry:
+            '四条投递通道：claude.ai 管理控制台或自建 Claude apps gateway 下发 server-managed settings；macOS 配置描述文件写 `com.anthropic.claudecode` 受管偏好域（顶层键与 `managed-settings.json` 相同、嵌套设置为字典、列表为 plist 数组）；Windows 注册表 `HKLM\\SOFTWARE\\Policies\\ClaudeCode` 下名为 `Settings` 的 `REG_SZ` 或 `REG_EXPAND_SZ` 值，`HKCU\\SOFTWARE\\Policies\\ClaudeCode` 的同名值为用户可写回退；文件系统投递为系统目录里的 `managed-settings.json`、可选 `managed-settings.d/` 目录与 `managed-mcp.json`，系统目录是 macOS `/Library/Application Support/ClaudeCode/`、Linux 与 WSL `/etc/claude-code/`、Windows `C:\\Program Files\\ClaudeCode\\`。另有 `policyHelper` 指向一个在启动时计算受管设置的可执行文件。',
+          mechanism:
+            '受管来源由高到低为远端设置（server-managed 或 gateway）、MDM 或 OS 策略（macOS plist 或 HKLM）、受管设置文件（`managed-settings.d/*.json` 与 `managed-settings.json` 合并）、HKCU 注册表；`managedSourcesBehavior` 默认 `"first-wins"`，只用排名最高且至少投递一个策略键的来源、静默忽略其余，`"merge"` 需 v2.1.242 及以上，对多数键取高排名值、列表求并、锁取最严值；只含 `wslInheritsWindowsSettings` 与 `managedSourcesBehavior` 两个控制键的文件不算投递了策略键。',
+          behavior:
+            '官方优先级表把 Managed settings 排第一并逐字写明 “Nothing in your own settings files or `--settings` overrides a managed key, and a flag such as `--model` picks only from the models your organization allows. A managed `model` is a starting default, not a lock; the locks are `availableModels` and `deniedModels`.”；只有受管来源能设的键放在用户或项目设置里无效，含 `allowManagedPermissionRulesOnly`、`allowManagedHooksOnly`、`allowManagedMcpServersOnly`、`allowAllClaudeAiMcps`、`managedMcpServers`（v2.1.259 起）、`strictPluginOnlyCustomization`、`strictKnownMarketplaces`、`blockedMarketplaces`、`pluginSuggestionMarketplaces`、`pluginTrustMessage`、`disableSideloadFlags`（v2.1.193 起拒绝 `--plugin-dir`、`--plugin-url`、`--agents` 与 `--mcp-config`）、`disableCommandPluginSources`（v2.1.229 起）、`disableDirectMcpSkills`（MCP Skill 本身需 v2.1.331 起）、`channelsEnabled`、`allowedChannelPlugins`、`sandbox.filesystem.allowManagedReadPathsOnly`、`sandbox.network.allowManagedDomainsOnly`、`forceRemoteSettingsRefresh`、`managedSourcesBehavior`、`parentSettingsBehavior`、`policyHelper` 与 `wslInheritsWindowsSettings`；少数安全敏感键即便受管设了相反值也按下层更严取值生效，如 `permissions.blockReadsOutsideWorkingDirectories`、`permissions.blockWritesOutsideWorkingDirectories`、`disableClaudeAiConnectors`、`isolatePeerMachines`、`enableArtifact: false` 与 `disableArtifact: true`、`useAutoModeDuringPlan: false`、`syncClaudeAiSkills: false`、`syncClaudeAiPlugins: false` 与 `maxEffortLevel` 的更低上限；`permissions.defaultMode` 的 `auto` 与 `bypassPermissions` 两个取值不从项目或 local 设置生效，要写在用户或受管设置里。',
+          scope:
+            '组织、设备（MDM 描述文件或注册表）、系统目录文件、用户与项目多层；`wslInheritsWindowsSettings` 在 HKLM 注册表或 `C:\\Program Files\\ClaudeCode` 下的文件里设置后，让 WSL 读 Windows 策略链、只在没有 Windows admin 文档时才读 `/etc/claude-code`。',
+          persistence:
+            'server-managed 策略由 Anthropic 服务器或自建 gateway 持有，本地只留可在启动时套用、并在每次成功拉取后整体替换的缓存；文件与注册表策略持久存在于设备；`forceRemoteSettingsRefresh: true` 会阻塞 CLI 启动直到远端受管设置是新拉取的，拉取失败直接退出；`requiredMinimumVersion` 阻止过旧二进制启动但不结束已在运行的会话。',
+          automation:
+            'server-managed 在启动时拉取并每小时轮询；MDM 或 OS 策略启动时读取并每 30 分钟检查变化；文件方式启动时读取且文件变化即重载；HKCU 每 30 分钟检查且只在没有更高层 admin 文档、也没有宿主父设置提供限制键时才用。多数变化按这些节奏进入运行中的会话而不需重启，`forceRemoteSettingsRefresh`、`requiredMinimumVersion` 与部分用户可编辑键在下次会话启动才生效，新增或修改的 `policyHelper` 在下次启动生效；server-managed 中需要批准的改动（如 Hook 或 `env` 变量）在交互会话要等开发者接受对话框，在 IDE 扩展或 Agent SDK 托管的会话则对本次运行生效。',
+          security:
+            '登录身份由 `forceLoginOrgUUID`、`forceLoginMethod`（取值 `"claudeai"`、`"console"` 或 `"gateway"`）与 `enforceAnthropicSignIn` 约束，gateway 登录另有 `forceLoginGatewayUrl` 与 `gatewayInternalNetworks`；登录键要放进 MDM 策略或受管文件而不是 claude.ai 远端设置，机器同时有 MDM 策略与受管文件时用 MDM 策略、即便 `managedSourcesBehavior: "merge"` 也忽略文件里的登录键，且在所有客户端升到 v2.1.299 之前还要在 server-managed settings 里同样设一遍；`/status` 的 `Setting sources` 行以 `(remote)`、`(plist)` 或 `(HKLM)`、`(file)`／`(drop-ins)`／`(file + drop-ins)`、以 `, merged` 结尾的组合、`(HKCU)`、`(parent process)`、`(helper)` 报告实际选用的来源，`Skipped sources` 行列出机器上存在但未被选用的来源（两行都需 v2.1.242 及以上），该行缺失说明没有找到投递策略键的受管来源，`claude doctor` 则报告 server-managed 的拉取结果。',
+          conditions:
+            '终端、VS Code 与 JetBrains 扩展、桌面端 Code 页签与 Agent SDK 会话都读这些来源，Agent SDK 即便 `settingSources` 排除用户、项目与 local 文件也仍加载受管设置；Anthropic 托管环境的云会话不读设备 MDM 或文件，策略只能来自 server-managed settings；自托管环境的会话另读 runner 镜像里的受管设置文件，默认只在 server-managed 未投递策略键时；Claude Tag 会话在云端运行但不接收 server-managed settings；Cowork 会话从不拉取 claude.ai 控制台的 server-managed settings，在用户机器上运行时读该设备的 MDM 与受管文件，在完整 VM 沙箱或远端 Cowork 里则没有设备策略可读；受管文件部署为符号链接且链接指向系统目录外时策略仍生效，只在 `/status` 与 `claude doctor` 给出点名该文件的警告；不再读旧路径 `C:\\ProgramData\\ClaudeCode\\managed-settings.json`。',
+          sources: [
+            'claude-managed-settings-delivery',
+            'claude-settings-precedence-20261129',
+            'claude-status-setting-sources',
+            'claude-auth',
+          ],
+          status: '官方确认',
         },
         codex: {
-          entry: 'ChatGPT Workspace、Managed config、requirements 与管理策略。',
-          mechanism: 'Workspace RBAC/保留策略；`forced_login_method` 与 `forced_chatgpt_workspace_id` 约束本地登录。',
-          behavior: '组织策略限制配置、审批、安全与可用身份。',
-          scope: 'Workspace、系统 Managed config、用户和项目配置。',
-          persistence: 'Managed 层跨会话并高于普通用户选择。',
-          automation: '管理员部署托管配置和要求文件。',
-          security: '强制 Workspace 防止误用个人账号；RBAC 和保留策略作用于云端。',
-          conditions: '本地 API Key Provider 与 Codex Cloud Workspace 能力要分开判断。',
-          sources: ['codex-auth', 'codex-config-reference', 'codex-config'],
+          entry:
+            'ChatGPT Workspace 的策略编辑器（Requirements 与 Configuration defaults，可 **Edit as TOML** 直接看和改配置文本）；系统文件 `/etc/codex/requirements.toml`（Unix，含 Linux 与 macOS）或 `%ProgramData%\\OpenAI\\Codex\\requirements.toml`（Windows），Windows 上可用 `HKLM\\SOFTWARE\\Policies\\OpenAI\\Codex` 下名为 `RequirementsPath` 的字符串值把默认路径改成绝对路径；macOS MDM 键 `com.openai.codex:requirements_toml_base64`；遗留 `/etc/codex/managed_config.toml`（Windows 与非 Unix 为 `~/.codex/managed_config.toml`）；以及自己运营的 HTTPS 端点，可向 Codex CLI 与桌面端分发 defaults 和 requirements。',
+          mechanism:
+            '本地执行的 requirements 由低到高为系统 `requirements.toml` → 云配置包里的 Agent Security requirements → 被本地客户端重新解释为 requirements 的遗留 `managed_config.toml` 字段 → macOS MDM `requirements_toml_base64`；高层覆盖低层的普通标量与列表值，表按键合并，而 rules、hooks 与文件系统限制有各自的组合行为；云端 requirements 高于系统 requirements，因此云端可用 `false` 关掉系统文件允许的权限 profile；同一策略内网络规则由高到低为 OS 专属环境覆盖 → 全 OS 环境覆盖 → Global，且高优先级策略仍胜过低优先级策略即便后者更具体；遗留的 `approval_policy`、`approvals_reviewer` 与 `sandbox_mode` 三个字段被受支持的本地客户端重新解释为 requirements。',
+          behavior:
+            '三层语义分明——Requirements 逐字为 “admin-enforced constraints that users can\'t override”，Configuration defaults 是 “system or cloud-managed `config.toml` settings that users can override”，Legacy managed defaults 是客户端启动时套用的 `managed_config.toml` 起始值、运行中仍可改、下次启动重新套用；requirements 可强制审批策略、approvals reviewer、Auto-review 策略、沙箱模式、权限 profile、web search 模式、managed hooks、用户可启用的 MCP Server 与可用的插件市场来源，并能用 `requirements.toml` 的 `[features]` 表钉住 feature flags；解析 `config.toml`、profile 文件或 CLI 配置覆盖时若取值与强制规则冲突，本地客户端回退到兼容值并通知用户，运行时还会把已识别的 feature 归一化以满足 pin 并拒绝对 `config.toml` 或 profile 文件里冲突 feature 设置的写入；存在 deny-read requirements 时本地运行时拒绝 full-access 权限并把本地执行限制在只读或工作区沙箱里；配置了 `mcp_servers` 允许清单时，只有名称与身份都匹配已批准条目的 MCP Server 才会启用。',
+          scope:
+            '六个互不代替的控制边界：ChatGPT workspace（成员、席位、内置管理角色与按角色的功能访问）、Local clients（ChatGPT 桌面端、Codex CLI 与 IDE 扩展里被覆盖能力的运行时行为，含审批、文件系统与网络访问、权限 profile 与允许的集成）、Codex cloud（能否使用托管工作流与可用的云环境）、Platform API（组织与项目成员、API Key、模型访问、用量与计费）、Plugins（插件可用性与安装、随附 Skills、连接器访问与支持的连接器动作）、Connected systems（认证账号在源系统里能访问的仓库、文件、消息与动作）；官方写明一个请求要通过所有适用边界，且给某个区域的访问不会自动给出另一个区域的访问。',
+          persistence:
+            '系统文件与注册表或 MDM 策略持久存在于设备；云策略由 Workspace 持有，云端默认值走常规配置优先级，不同于把托管默认值置于本地配置之上的遗留 `managed_config.toml` 优先级；在规则编辑器里应用一条规则只更新草稿、本身不保存策略；遗留 `managed_config.toml` 在每次受支持客户端启动时重新套用。',
+          automation:
+            '管理员通过系统 `requirements.toml`、Windows 注册表 `RequirementsPath`、macOS MDM `requirements_toml_base64`、云配置包或自建 HTTPS 端点分发；官方描述为 “Administrators can distribute defaults and requirements through the supported managed-configuration channels.”，用户侧则在本地策略允许时选择内置或自定义权限 profile。',
+          security:
+            '成员能否本地使用 Codex 由 Workspace 开关决定：合并工作区里 “**Allow members to use Codex and Work Locally** controls both products.”，分离工作区里 “**Allow members to use Codex locally** grants local Codex access... Enabling one doesn\'t grant access to the other.”，且改 **Use Work locally** 不改本地 Codex 访问也不替代本地运行时要求；内置角色为 Owner（管理 workspace 级设置）、Admin（管理受支持的操作与组）、Member（无管理权限）与 Analytics Viewer（可看 workspace 分析），自定义角色按功能给 **Default**（继承 workspace 设置）、**On**、**Off** 三态且普通角色权限叠加取并；`forced_login_method`（取值 `chatgpt` 或 `api`）限制认证方式、`forced_chatgpt_workspace_id` 把 ChatGPT 登录限定到某个 workspace 标识；官方明写 “Managed configuration does not grant a workspace seat or feature access. Use Roles and workspace permissions for those controls.” 与 “Access to the policy editor doesn\'t grant members access to the features that a policy controls.”；任何云策略里启用 `enforce_residency` 时，**Allow local computer access** 对 Work 与 dots 都被禁用。',
+          conditions:
+            '官方写明支持范围 “depends on the product, client version, and execution environment”；插件市场来源限制只在支持该操作的本地客户端生效，即桌面端里的 ChatGPT 与 Codex 以及 Codex CLI，不控制 ChatGPT Web 与移动端的插件使用、也不给 IDE 扩展添加插件；模型访问不在 Local clients 边界内，而由 Platform API 边界与单独的 Workspace model availability 页管理；自定义角色不替代席位或计划资格、不给出所连系统里的权限、也不改变本地运行时要求。',
+          sources: [
+            'codex-managed-configuration-20261129',
+            'codex-roles-workspace-permissions',
+            'codex-windows-deployment',
+            'codex-config-reference',
+            'codex-auth',
+          ],
+          status: '官方确认',
         },
         qwen: {
-          entry: '系统默认 Settings 与系统 override 文件；Provider 自身的组织身份。',
-          mechanism: '系统 override 优先级高于用户和项目设置，可统一 Provider、模型和运行配置。',
-          behavior: '机器管理员可部署固定配置，但账号 SSO 仍由所接 Provider 承担。',
-          scope: '系统、用户、项目和进程。',
-          persistence: '系统配置跨用户/会话生效，具体路径依操作系统。',
-          automation: '镜像、设备管理或配置管理系统部署 Settings。',
-          security: '可把 Provider 与模型限制在系统层，并从环境/Secret 管理凭据。',
-          conditions: '当前公共文档没有 Qwen Code 自带的集中式 SSO/组织管理台契约。',
-          sources: ['qwen-model-settings-current', 'qwen-model-auth-current'],
+          entry:
+            '操作系统层的两个文件：System defaults file（Linux `/etc/qwen-code/system-defaults.json`、Windows `C:\\ProgramData\\qwen-code\\system-defaults.json`、macOS `/Library/Application Support/QwenCode/system-defaults.json`）与 System settings file（同目录下的 `settings.json`）；两个路径可分别用 `QWEN_CODE_SYSTEM_DEFAULTS_PATH` 与 `QWEN_CODE_SYSTEM_SETTINGS_PATH` 环境变量覆盖。',
+          mechanism:
+            '七层优先级由低到高为 Default values（应用内硬编码）→ System defaults file → User settings file → Project settings file → System settings file → Environment variables → Command-line arguments；System defaults 是最低的一层系统级基础默认值、设计上被用户、项目或 system override 设置覆盖，System settings 则覆盖所有其他设置文件。',
+          behavior:
+            '官方对 System settings file 作用域的描述逐字为 “Applies to all Qwen Code sessions on the system, for all users. System settings override user and project settings. May be useful for system administrators at enterprises to have controls over users\' Qwen Code setups.”；对 System defaults file 则写 “Provides a base layer of system-wide default settings. These settings have the lowest precedence and are intended to be overridden by user, project, or system override settings.”；机器管理员可由此统一 Provider、模型与运行配置，但官方没有给出只能由系统层设置的键清单，也没有 Claude 或 Codex 那种“锁”语义。',
+          scope:
+            '系统（全机器、全用户）、用户、项目与进程四层；账号身份与 SSO 由所接 Provider 自身承担，Qwen Code 不介入组织身份。',
+          persistence:
+            '两个系统文件跨用户、跨会话生效，位置依操作系统而定；用 `QWEN_CODE_SYSTEM_DEFAULTS_PATH` 或 `QWEN_CODE_SYSTEM_SETTINGS_PATH` 改路径后由该路径的文件生效。',
+          automation:
+            '通过镜像、设备管理或配置管理系统把两个 JSON 文件部署到系统目录，或设置上述两个环境变量指向集中分发的文件；官方文档没有提供专用的管理 API 或策略下发服务。',
+          security:
+            '可在系统层统一 Provider 与模型选择，并从环境变量或 Secret 管理注入凭据；但系统层不是不可覆盖的强制层——环境变量与命令行参数的优先级都高于 System settings file。',
+          conditions:
+            '官方设置文档没有 SSO、组织管理台、按用户组策略或 managed-only 键的契约；能否真正做到组织级管控取决于操作系统的文件权限而不是 Qwen Code 自带的策略层。',
+          sources: [
+            'qwen-settings-system-scope-20261129',
+            'qwen-model-settings-current',
+            'qwen-model-auth-current',
+          ],
           status: '条件项',
         },
         kimi: {
-          entry: '公共 CLI 文档仅列本地 `config.toml`、Provider 与凭据目录。',
-          mechanism: '没有公开的 Managed settings、强制组织登录或 CLI SSO 策略层。',
-          behavior: '组织可在外部通过镜像、文件权限和 Provider IAM 管理，但不是 Kimi Code 公共契约。',
-          scope: '当前可确认到本机用户配置。',
-          persistence: '本地配置跨会话。',
-          automation: '可由外部配置管理部署文件，但无公开专用管理 API。',
-          security: 'Provider IAM 可独立实施组织控制。',
-          conditions: '不把外部运维能力标成 Kimi Code 内置企业策略。',
-          sources: ['kimi-model-config-current', 'kimi-model-data-current'],
+          entry:
+            '官方配置文件文档列出的全部位置只有用户级 `~/.kimi-code/config.toml`、`~/.kimi-code/tui.toml`、`~/.kimi-code/mcp.json` 与 `~/.kimi-code/projects.json`，以及项目级 `<项目根目录>/.kimi-code/local.toml` 与 `<项目根目录>/.kimi-code/mcp.json`；`KIMI_CODE_HOME` 可整体改数据目录，使配置路径变为 `$KIMI_CODE_HOME/config.toml` 与 `$KIMI_CODE_HOME/tui.toml`。',
+          mechanism:
+            '没有系统级、机器级、企业级、组织托管或管理员分发的配置层；权限规则只有 `deny` 高于 `ask`、`ask` 高于 `allow` 的局部优先级，用户规则在会话启动时从用户 `config.toml` 加载，项目规则只在本地环境且 workspace 已信任时从 `.kimi-code/local.toml` 读取。',
+          behavior:
+            '组织若要统一 Kimi Code 配置，只能通过外部手段（镜像、文件权限、配置管理工具部署 `~/.kimi-code/` 下的文件）实现，这不是 Kimi Code 的公开契约，也不构成不可被用户覆盖的强制层。',
+          scope: '当前可确认到本机用户配置与项目本地配置两层。',
+          persistence:
+            '本地配置跨会话生效；`KIMI_CODE_HOME` 指向的目录决定实际读写位置。',
+          automation:
+            '没有公开的专用管理 API 或策略下发通道；`docs/zh` 下的 `configuration/`、`customization/`、`guides/`、`reference/`、`release-notes/` 五个子目录与 `index.md` 里没有任何以 enterprise、organization、team、managed settings、SSO 或 administrator policy 为主题的文件。',
+          security:
+            'Provider 侧的 IAM 可独立实施组织控制，但那属于所接 Provider 的能力而不是 Kimi Code 自带能力。',
+          conditions:
+            '不把外部运维手段记成 Kimi Code 内置企业策略；是否存在未公开的组织策略或 SSO 契约记为未确认。',
+          sources: [
+            'kimi-config-scope-20261129',
+            'kimi-model-config-current',
+            'kimi-model-data-current',
+          ],
           status: '未确认',
         },
         qoder: {
-          entry: 'Qoder Teams 管理台、团队域名限制、SAML SSO。',
-          mechanism: '管理员创建 Team、管理成员、访问和隐私设置，并配置 SSO。',
-          behavior: '成员通过组织身份访问 Qoder 服务与受管资源。',
-          scope: 'Team/组织账号。',
-          persistence: '服务端组织策略跨设备生效。',
-          automation: '管理员在账号控制台配置域名和 SAML IdP。',
-          security: '集中身份、域名约束和隐私控制。',
-          conditions: 'Custom Model BYOK 只适用于 Individual 计划，不适用于 Teams。',
-          sources: ['qoder-teams', 'qoder-sso', 'qoder-model'],
+          entry:
+            '组织后台 `Organization Settings`：SSO 与域名验证在 `Organization Settings > Security & Identity`，默认角色在 `Organization Settings > Member Configuration > Default Role`，改角色与移除成员在 `Organization Settings > Member Management` 选中用户后点 `...` 再 `Edit Role` 或 `Remove Member`，Mobile 与 Web 远程任务开关在 **Organization / Mobile & Web**，Groups 与 Billing Groups 在 Member Management 下对应页面，官方模型可见性在 Organization Admin Console 的 Models 页；CLI 侧由高于 `--settings` 的 Managed Policy 层承载策略。',
+          mechanism:
+            '角色为 Admin、Config Admin、Member、Directory Member 四种：Admin 占付费席位且可进管理台、管账并使用订阅内的高级功能，Config Admin 有完整组织管理权限但 “Cannot use paid features or Credits. Does not occupy a seat.”，Member 是新成员默认角色、占席位但不能进管理台，Directory Member 用于在不占席位的情况下同步组织成员、不能用付费功能与 Credits 也无组织管理权限；角色权限表里与客户端直接相关的 `Use the client` 行与 `Access seat Credits quota Teams only and advanced features` 行只对 Admin 与 Member 打勾；标注 Enterprise only 的管理行有 Model management、Codebase policy、Enterprise knowledge base、Extensions & Marketplace、Analytics & Insights、IM channel management 与 Audit log；Enterprise 的 Group 是 “Functional authorization grouping”、成员可加入多个组，Billing Group 负责 Credits 归因与组级周期限额、一个成员同一时刻至多属于一个，未显式分配者进入系统内置且不可改名、不可删除、不可设限额的 `Unassigned`。',
+          behavior:
+            'CLI 侧优先级在 `cli/settings-reference` 里逐字为 “Precedence from lowest to highest is user settings, project settings, local settings, `--settings`, then managed policy.”，顶层键 `allowManagedPermissionRulesOnly`（boolean、默认 `false`、不需重启）描述逐字为 “Use only Managed Policy permission rules. Top-level key, primarily used for organizational managed policies.”，`cli/permissions` 页则写 “Higher-priority sources override lower ones. If organization policy enables `allowManagedPermissionRulesOnly`, only policy-managed rules are used.”；更新日志侧的企业策略条目按版本为 CLI 1.1.83（2026-11-04）“Added support for enterprise admins to disable Auto and YOLO modes”、CLI 1.1.86（2026-11-09）“Added enterprise management for command rules”、CLI 1.1.89（2026-11-13）“Added support for enterprise BYOK models to connect directly to model inference”、CLI 1.1.91（2026-11-17）“Added support for enterprise admins to distribute independent Skill and MCP to members”、CLI 1.1.99（2026-11-26）修复企业预置 BYOK 经 Qoder 服务器连 Responses Provider 时丢失工具调用关联信息、CLI 1.1.101（2026-11-28）“Added support for managing CLI client usage permissions through enterprise policy, allowing them to be enabled or disabled for specified user groups”。',
+          scope:
+            '组织（Teams 与 Enterprise 两档计划）、用户组与 Billing Group、成员角色，以及单台机器上的 CLI 设置层；官方模型可见性的三个取值为 “Available to all members”、“Available to selected groups” 与 “Unavailable to all members”，稳定分档（含 `Auto` 与 `Ultimate`）按档分别设置、New models 按每个新模型分别设置且没有一次性覆盖全部新模型的开关，通用模型分档的适用入口写明含 “Qoder IDE, excluding Experts mode”、“CLI”、JetBrains Plugin、QoderWake、Qoder for Web 与 Cloud Agents，而 Experts mode 分组只作用于 Qoder IDE 的 Experts mode。',
+          persistence:
+            '组织策略保存在服务端并跨设备生效；CLI 侧 Managed Policy 的具体文件路径与下发方式官方未公开——`cli/settings`（Configuration Files and Application Order，`.md` 12,962 字节）与 `cli/config-scope`（`.md` 5,595 字节）两页只列 built-in defaults、user、project、local 与 `--settings` 五层（前者把 `--settings` 标为 “Highest precedence”）、对 Managed Policy、organization、enterprise 与 policy 四个词零命中，与 `cli/settings-reference` 的 “…then managed policy” 表述不一致。',
+          automation:
+            '管理员在组织后台配置 SAML/OIDC IdP 与域名验证、成员角色、Groups 与 Billing Group（含 **Set Period Limit** 填 **Period Usage Limit**）、模型可见性与 Mobile & Web 开关；官方另提供 OpenAPI（Member、Group、Billing Group、Model、Usage、AI Code Metrics & Tracking、Service Account、Enterprise Marketplace 等 API，配 API Key、API Key Security 与 Domains and Egress IPs 文档）供脚本化管理；CLI 1.1.100 起企业用户的 AI 生成代码行数上报与补报改为后台执行，不再影响本地 git 操作或干扰 Agent 执行流。',
+          security:
+            'SAML/OIDC SSO 加域名验证约束身份来源，管理员手动创建成员的前提是完成域名验证并启用 SSO；Audit Log 与 Codebase policy 为 Enterprise 独有；用量侧要求 “Members must have a personal usage limit greater than 0 to use Credits.”，达到个人限额或 Billing Group 周期限额时成员暂时不能继续用 Credits，周期切换后已消耗 Credits 归零而限额配置保留；Mobile & Web 两个开关默认开启，关闭后 “members cannot use remote task capabilities from the corresponding access point.”；CLI 1.1.83 起管理员可禁用 Auto 与 YOLO 两个权限模式，1.1.86 起命令规则可由企业托管。',
+          conditions:
+            '计划分档明确：SSO、Mobile & Web 开关与四种角色属 Teams 与 Enterprise，Groups 与 Billing Groups、按组模型可见性、Audit Log、Codebase policy、Extensions & Marketplace、IM channel management 与 Enterprise knowledge base 属 Enterprise；Custom Model BYOK 只适用 Individual 计划；官方模型可见性页写明 “This page applies to Qoder Global and covers official model management only.”，即 BYOK 与用户自带模型不在该策略内；Mobile & Web 两个开关是组织级而非按用户组；CLI 1.1.101 的按用户组 CLI 客户端使用权限在核对日期尚未出现在任何组织后台文档页里，其 UI 路径、分组粒度与生效时机记为未确认。',
+          sources: [
+            'qoder-changelog-enterprise-20261129',
+            'qoder-settings-reference-managed-policy',
+            'qoder-permissions-managed-policy',
+            'qoder-settings-application-order',
+            'qoder-members-roles',
+            'qoder-enterprise-models',
+            'qoder-enterprise-groups',
+            'qoder-enterprise-mobile-web',
+            'qoder-teams',
+            'qoder-sso',
+            'qoder-model',
+          ],
           status: '条件项',
         },
       },
