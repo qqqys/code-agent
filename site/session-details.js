@@ -1151,8 +1151,10 @@
         'Codex 本地记忆默认关闭；Qwen Code Auto-memory 默认开启；Qoder Auto-memory 需要环境变量并只在交互会话运行。',
         'Kimi Code 当前公开的是 `AGENTS.md` 静态指令体系，没有列出独立自动记忆或 `/memory` 命令。',
         'Qwen Code v0.25.0 起把 Mem0 外部记忆服务内置进主 CLI：用户或系统设置里的 `memory.mem0` 让 CLI 自动注册名为 `external-context` 的 MCP 服务器并只暴露 `context_search`，写入要显式 `enableWrites: true` 并由自动安装的 Hook 逐条确认精确内容。',
-        '其余四家的官方记忆文档只描述保存在本机的记忆（Claude Code `~/.claude/projects/<project>/memory/`、Codex `~/.codex/memories/`、Qoder CLI `~/.qoder/projects/<project>/memory/` 与 `~/.qoder/memory/`、Kimi Code 仓库内 `AGENTS.md`），2026-10-05 复核时都没有内置的外部记忆服务连接配置。',
+        '其余四家的官方记忆文档只描述保存在本机的记忆（Claude Code `~/.claude/projects/<project>/memory/`、Codex `$CODEX_HOME/memories/` 或 `$CODEX_HOME/memories_v2/`、Qoder CLI `~/.qoder/projects/<project>/memory/` 与 `~/.qoder/memory/`、Kimi Code 仓库内 `AGENTS.md`），2026-10-05 复核时都没有内置的外部记忆服务连接配置。',
         'Qwen Code 的自动记忆另有两级细化：`pinned/` 顶层目录让手工整理的记忆文档免于自动提炼与 Dream 整理（v0.22.0 起记录），`memory.enableStructuredRecall` 把扁平 `MEMORY.md` 索引换成层级记忆树并提供 `search_memory` 工具（v0.24.7 起记录，默认关闭、需重启）。',
+        '自动记忆库的归属单位五家不同：Claude Code 按 Git 仓库（同仓库各 Worktree 与子目录共用一份），Codex 按 Codex home（一个 `$CODEX_HOME` 只有一个库，不分项目也不分 Worktree），Qwen Code 自 v0.29.0 起按会话启动目录或 `qwen serve` 注册工作区（任务 Worktree 沿用启动工作区的库，直接在 linked Worktree 里启动的会话则以该检出路径选库），Qoder CLI 写在 `~/.qoder/projects/<project>/memory/` 但没有公开 `<project>` 的推导规则，Kimi Code 没有自动记忆库。',
+        'Qwen Code v0.29.0 之前官方口径是每个 linked Worktree 各有一份记忆、跨 Worktree 共享要靠 team memory；v0.29.0（PR #18230）改成任务 Worktree 沿用启动工作区的私有项目记忆，并新增 `/memory migrate-worktree <旧路径>` 把旧检出的记忆库提议合并进当前工作区，会话存储仍按 Worktree 分开。',
       ],
       products: {
         claude: {
@@ -1163,51 +1165,69 @@
           behavior:
             '显式文件每次会话加载；Auto memory 从历史工作提炼偏好、模式和项目知识，并通过 `MEMORY.md` 索引和主题文件注入。',
           scope:
-            '项目 Auto memory 在同一仓库各 Worktree 间共享，存储在本机；`<project>` 路径由 Git 仓库推导，仓库外改用项目根目录。`CLAUDE_CODE_PROJECT_DIR_NAME` 与 `CLAUDE_CONFIG_DIR` 一起设置时以该名字作为 `<config dir>/projects/` 下的 `<project>` 目录（需 v2.1.234 及以上），于是共用该配置目录的项目共享一份 Auto memory。用户和项目 `CLAUDE.md` 有不同共享范围。',
+            '项目 Auto memory 按 Git 仓库归属：官方对照表把 Auto memory 的 Scope 逐字写为 “Per repository, shared across worktrees”，正文写 “The `<project>` path is derived from the git repository, so all worktrees and subdirectories within the same repo share one auto memory directory. Outside a git repo, the project root is used instead.”，另一处写 “Auto memory is machine-local. All worktrees and subdirectories within the same git repository share one auto memory directory. Files are not shared across machines or cloud environments.”。`CLAUDE_CODE_PROJECT_DIR_NAME` 与 `CLAUDE_CONFIG_DIR` 一起设置时以该名字作为 `<config dir>/projects/` 下的 `<project>` 目录、“whichever repository you launch it in”（需 v2.1.234 及以上），于是共用该配置目录的项目共享一份 Auto memory。静态指令的共享范围不同：`CLAUDE.md` 的 Scope 是 “Project, user, or org”，gitignored 的 `CLAUDE.local.md` 只存在于创建它的那个 Worktree；带自己 Worktree 的 Subagent 从主对话取启动指令文件，且当该 Worktree 在默认位置 `.claude/worktrees/` 下时不加载 Worktree 根的 `CLAUDE.md` 与 `.claude/rules/`，桌面端启动的 Worktree 会话则从主检出读设置、Hooks、Skills、Agents、命令与 `.mcp.json`，但 `CLAUDE.md` 与 `.claude/rules/` 仍从 Worktree 加载。',
           automation:
             'Auto memory 在后台根据会话提炼和更新；`/memory` 可审计、编辑或关闭。',
           persistence:
-            '启动加载 `MEMORY.md` 前 200 行或约 25KB，主题文件按需读取；`autoMemoryDirectory` 可从用户、项目、local、policy 或 `--settings` 任一作用域指定记忆目录，取值必须是绝对路径或以 `~/` 开头。',
+            '启动加载 `MEMORY.md` 前 200 行或 25KB（以先到者为准），主题文件按需读取；`autoMemoryDirectory` 可从用户、项目、local、policy 或 `--settings` 任一作用域指定记忆目录，取值必须是绝对路径或以 `~/` 开头。记忆目录不参加会话记录的保留清扫：官方写 “Claude Code deletes old session transcripts after the `cleanupPeriodDays` retention period, but excludes the memory files in the memory directory from that retention sweep. `MEMORY.md` and topic files stay until you or Claude edits or deletes them.”。',
           conditions:
-            '主 Agent Auto memory 默认不传给独立 Subagent；强制团队规则应放在版本控制的 `CLAUDE.md`，而不是只依赖自动记忆。单项目关闭用 `autoMemoryEnabled: false`，环境变量 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 同样关闭。项目 `.claude/settings.json` 或 `.claude/settings.local.json` 里的 `autoMemoryDirectory` 按与设置文件 Hooks 相同的 workspace trust 规则生效；`permissions.blockReadsOutsideWorkingDirectories` 开启时，仓库自带设置文件选择的目录既不加载也不写入 Auto memory。',
-          sources: ['claude-memory'],
+            '主 Agent Auto memory 默认不传给独立 Subagent；强制团队规则应放在版本控制的 `CLAUDE.md`，而不是只依赖自动记忆。单项目关闭用 `autoMemoryEnabled: false`，环境变量 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 同样关闭。项目 `.claude/settings.json` 或 `.claude/settings.local.json` 里的 `autoMemoryDirectory` 按与设置文件 Hooks 相同的 workspace trust 规则生效；`permissions.blockReadsOutsideWorkingDirectories` 开启时，仓库自带设置文件选择的目录既不加载也不写入 Auto memory。要把某个 Worktree 的记忆分到别处只能靠 `autoMemoryDirectory`（写在项目或 local 设置里时受上述 workspace trust 规则约束），官方没有按 Worktree 分库的专用开关，也没有跨 Worktree 的记忆迁移命令。',
+          sources: ['claude-memory', 'claude-memory-storage', 'claude-worktrees-instructions'],
         },
         codex: {
           entry:
             '启用后用 `/memories` 控制当前聊天是否读取既有记忆、是否贡献未来记忆（官方 CLI Slash 命令表逐字为 “Configure memory use and generation.”，说明在不离开 TUI 的情况下开关记忆注入与记忆生成）；稳定团队规则写入 `AGENTS.md`。',
           storage:
-            '本地记忆文件在 `$CODEX_HOME/memories/`（默认 `~/.codex/memories/`），包含摘要、持久条目、近期输入与来自此前聊天的证据；官方把这些文件视为生成状态。稳定规则在仓库 `AGENTS.md`。',
+            '本地记忆文件在 Codex home 下的单一目录：`memories.version` 为 `v1` 时是 `$CODEX_HOME/memories/`，为 `v2` 时是 `$CODEX_HOME/memories_v2/`（`$CODEX_HOME` 默认 `~/.codex`）。全新 Codex home 启用记忆后默认用 `memories_v2/`，若 `$CODEX_HOME/memories/` 已存在则继续沿用该库；不显式设版本时 `memories.dual_write = false` 会让全新 profile 也停在 v1。迁移期内一个启用记忆的新本地聊天可以读 `memories/` 同时写两个目录。库里包含摘要、持久条目、近期输入与来自此前聊天的证据；官方把这些文件视为生成状态（“Treat these files as generated state.”）。稳定规则在仓库 `AGENTS.md`。',
           behavior:
-            '从符合条件的历史聊天后台提取并合并本地记忆，为未来会话提供可复用上下文。',
+            '从符合条件的历史聊天后台提取并合并本地记忆，为未来会话提供可复用上下文。注入内容有类型与额度上限：读路径指令以 `developer` 角色、内容类型 `memories.instructions` 注入，提取证据以 `user` 角色、类型 `memories.extraction_evidence` 注入，正文按 8,900 字节截断（源码注释写明整体压在 10k token 以下）。',
           scope:
-            '本地 Codex 记忆与 ChatGPT Web 记忆分开；IDE 使用连接的 Codex Host 本地存储。',
+            '本地库按 Codex home 归属，不按仓库、项目或工作目录分库：源码里根目录就是 `codex_home.join(version.directory_name())`，没有项目路径或 cwd 分量，官方设置参考也没有任何把记忆按项目分库或指定额外记忆目录的键。因此同一 `$CODEX_HOME` 下的所有仓库、子目录与 Git Worktree 共用一份本地记忆，合并也是全局的（`memories.consolidation_model` 逐字为 “overrides the model used for global memory consolidation”）；换 `CODEX_HOME` 就是换库。本地 Codex 记忆与 ChatGPT Web 记忆分开，ChatGPT Work 用账号与工作区的记忆设置、不使用本地库；IDE 扩展使用所连接 Codex Host 的本地存储；桌面端要同时查看 `memories/` 与 `memories_v2/` 两个目录。',
           automation:
             '会话空闲后后台提取；会跳过活跃、短会话，配额低于阈值时也可跳过。',
           persistence:
             '官方把记忆文件视为生成状态：排障或分享 Codex home 目录前可以查看，但不要把手工编辑当作主要控制手段；控制入口是设置开关与每聊天的 `/memories`。',
           conditions:
-            '本地记忆默认关闭，需在设置中开启或配置 `[features] memories = true`；每聊天控制不改变全局开关。官方文档列出的记忆设置键为 `memories.generate_memories`（新聊天是否可作为记忆生成输入）、`memories.use_memories`（是否把既有记忆注入后续会话）、`memories.disable_on_external_context`（用过的聊天若调用过 MCP 工具、Web 搜索或工具搜索则不参与记忆生成，旧键 `memories.no_memories_if_mcp_or_web_search` 仍作为别名接受）、`memories.min_rate_limit_remaining_percent`（启动记忆生成所需的最低剩余配额百分比）、`memories.extract_model` 与 `memories.consolidation_model`（分别覆盖单聊天提取与全局合并使用的模型）。',
-          sources: ['codex-memories', 'codex-config', 'codex-commands'],
+            '本地记忆默认关闭，需在设置中开启或配置 `[features] memories = true`；每聊天控制不改变全局开关。官方文档列出的记忆设置键为 `memories.generate_memories`（新聊天是否可作为记忆生成输入）、`memories.use_memories`（是否把既有记忆注入后续会话）、`memories.disable_on_external_context`（用过的聊天若调用过 MCP 工具、Web 搜索或工具搜索则不参与记忆生成，旧键 `memories.no_memories_if_mcp_or_web_search` 仍作为别名接受）、`memories.min_rate_limit_remaining_percent`（启动记忆生成所需的最低剩余配额百分比）、`memories.extract_model` 与 `memories.consolidation_model`（分别覆盖单聊天提取与全局合并使用的模型）。库版本由 `memories.version`（`v1`/`v2`）与 `memories.dual_write` 控制：选 `v1` 且 `dual_write = true` 时同时生成两个库但继续读 `v1`，选 `v2` 时只写 `v2`。配置参考另列出 `memories.max_raw_memories_for_consolidation`（默认 256、上限 4096）、`memories.max_unused_days`（默认 30、夹到 0–365）、`memories.max_rollout_age_days`（默认 30、夹到 0–90）、`memories.max_rollouts_per_startup`（默认 16、上限 128）、`memories.min_rollout_idle_hours`（默认 6、夹到 1–48）与 `memories.consolidation_service_tier`（默认 `default`，即 Standard）。源码里的 v2 默认值只在记忆特性开启、未显式设 `version`、`dual_write` 不为 `false` 且 `$CODEX_HOME/memories` 不存在时生效，IO 错误按失败关闭处理。',
+          sources: [
+            'codex-memories',
+            'codex-memories-storage',
+            'codex-config',
+            'codex-config-reference-memories',
+            'codex-memory-version-source',
+            'codex-memory-root-source',
+            'codex-commands',
+          ],
         },
         qwen: {
           entry:
-            '`/memory` 管理，`/remember <text>` 显式写入，`/forget <text>` 删除，`/dream` 立即执行整理；稳定规则写入 `QWEN.md`。外部 Mem0 服务没有命令入口：在用户或系统设置写 `memory.mem0`（`baseUrl` 必填、`protocol` 默认 `mem0-v2`、`envKey` 默认 `MEM0_API_KEY`）后在受信任项目重启交互式 CLI，绑定自动生效。',
+            '`/memory` 管理（`argumentHint` 为 `[migrate-team | migrate-worktree <path>]`），`/remember <text>` 显式写入，`/forget <text>` 删除，`/dream` 立即执行整理；v0.29.0 起另有 `/memory migrate-worktree <旧路径>`，从单个旧检出的记忆库提议合并进当前工作区。稳定规则写入 `QWEN.md`。外部 Mem0 服务没有命令入口：在用户或系统设置写 `memory.mem0`（`baseUrl` 必填、`protocol` 默认 `mem0-v2`、`envKey` 默认 `MEM0_API_KEY`）后在受信任项目重启交互式 CLI，绑定自动生效。',
           storage:
-            '私有记忆位于 `~/.qwen/projects/<project>/memory/`，用户级记忆位于 `~/.qwen/memories/`，都是纯 Markdown；Team memory 位于仓库 `.qwen/team-memory/`。要长期保留的手工文档放受管记忆根目录下的顶层 `pinned/`（如 `~/.qwen/projects/<project>/memory/pinned/architecture.md`、`~/.qwen/memories/pinned/preferences.md`），沿用与其他记忆文档相同的 frontmatter，下次重建 `MEMORY.md` 时按同样的大小与文件数上限纳入。Mem0 条目保存在所配置的服务端，本机只保存 `memory.mem0` 绑定与凭据引用。',
+            '私有项目记忆默认在 `~/.qwen/projects/<encoded-workspace-path>/memory/`：目录名由归属目录的绝对路径把每个非字母数字字符替换为 `-` 得到（只在 Windows 上先转小写）。基础目录默认是运行时输出目录（`runtimeOutputDir`、`QWEN_RUNTIME_DIR` 或全局 qwen 目录），`QWEN_CODE_MEMORY_BASE_DIR` 可整体替换，`QWEN_CODE_MEMORY_LOCAL=1` 改用仓库内 `<projectRoot>/.qwen/memory/`（官方设计文档把这两个变量称为旧式路径覆盖配置）。用户级记忆位于 `~/.qwen/memories/`，Team memory 位于仓库 `.qwen/team-memory/` 并由 Git 跟踪；都是纯 Markdown。项目记忆目录内除 `MEMORY.md` 索引与主题文件外还有 `meta.json`、`extract-cursor.json` 与 `consolidation.lock`。要长期保留的手工文档放受管记忆根目录下的顶层 `pinned/`（如 `~/.qwen/projects/<project>/memory/pinned/architecture.md`、`~/.qwen/memories/pinned/preferences.md`），沿用与其他记忆文档相同的 frontmatter，下次重建 `MEMORY.md` 时按同样的大小与文件数上限纳入。Mem0 条目保存在所配置的服务端，本机只保存 `memory.mem0` 绑定与凭据引用。',
           behavior:
             '每次会话加载显式指令；Auto-memory 在后台提炼偏好、反馈、项目背景和引用，并用 Markdown 文件供未来会话读取。默认按扁平 `MEMORY.md` 索引召回；`memory.enableStructuredRecall` 开启后改为层级记忆树、只注入与当前请求相关的子树，并给模型一个 `search_memory` 工具按需拉取完整条目。Mem0 绑定生效后 CLI 自动注册 `external-context` MCP 服务器并只发现 `context_search`，检索由模型按需发起，官方明确不会在每轮自动召回或发送内容；`enableWrites: true` 后追加 `context_remember`，写入以 `infer: false` 提交。',
           scope:
-            '项目私有记忆按 checkout 保存，普通分支共享，linked Worktree 独立；可选 `.qwen/team-memory/` 通过 Git 与团队共享。Mem0 默认作用域是 `qwen-` 加「主目录 + 仓库根真实路径」项目哈希的前 32 位（V2/OSS 写 `userId`，V3 写 `appId`），重启与从 Git 子目录启动都不变；移动仓库、换检出或换 Worktree（含 `--worktree` 与 Agent 隔离 Worktree）都会改变它，需要跨 Worktree 复用同一份记忆时用 `scope.userId`（V2/OSS）或 `scope.appId`（V3）显式指定，可选 `scope.agentId` 只对 V2/OSS 生效。官方说明作用域标识不是服务端访问控制。',
+            '项目私有记忆按「归属目录」保存：会话归属它启动时所在的目录，`qwen serve` 会话归属注册的工作区，同一检出的各分支共享一份。v0.29.0 起由该工作区创建的任务 Worktree 沿用同一份私有项目记忆——启动流程在 `--worktree` 切换 cwd 之前先记录启动目录作为 owner；直接在某个 linked Worktree 里新开会话时，该检出路径自己选库。`--worktree` 会话内用 `/cd` 留在任务检出里会保持启动 owner，`/cd` 离开检出则清除绑定、恢复按目录归属并刷新记忆上下文；提炼与 Dream 等记忆 Agent 继承同一 owner。会话存储与记忆归属不同：Worktree 在会话存储上是各自独立的「项目」，`--worktree foo` 的会话存在该 Worktree 的 chats 目录、恢复时要再带 `--worktree foo`。v0.28.7 及之前的官方口径相反，写「每个 linked git worktree 各有一份记忆目录，与聊天等会话状态的按 Worktree 隔离一致」，跨 Worktree 共享只能靠 team memory。daemon 注册工作区前会在同一 memory base 下按相同编码键查重，冲突的不同工作区被拒绝（HTTP 409、`workspace_memory_path_collision`）。可选 `.qwen/team-memory/` 通过 Git 与团队共享。Mem0 的作用域是另一套规则且 v0.29.0 未变：默认是 `qwen-` 加「主目录 + 仓库根真实路径」项目哈希的前 32 位（V2/OSS 写 `userId`，V3 写 `appId`），重启与从 Git 子目录启动都不变；移动仓库、换检出或换 Worktree（含 `--worktree` 与 Agent 隔离 Worktree）都会改变它，需要跨 Worktree 复用同一份 Mem0 记忆时用 `scope.userId`（V2/OSS）或 `scope.appId`（V3）显式指定，可选 `scope.agentId` 只对 V2/OSS 生效。官方说明作用域标识不是服务端访问控制。',
           automation:
             'Auto-memory 默认开启；每日在会话数量足够时做整理，`/dream` 可手动触发。Team memory 与自动 Git Sync 都默认关闭。结构化召回默认关闭，开启后启动后台元数据迁移：每轮至多 10 个文件、只改写 frontmatter（分类、关键词、使用场景）而不动正文，设置关闭时从不调度也不产生后台模型调用。Mem0 的检索与写入都不自动发生，必须由模型调用工具。',
           persistence:
-            '记忆文件是纯 Markdown，可随时打开、编辑或删除，`pinned/` 内的文档由自动提炼与 Dream 整理跳过。Mem0 记忆不在本机落盘，写入结果分四态：`stored` 表示返回了有效的同步 ID，`accepted` 只表示异步请求被接受而非已持久化，`failed` 是明确拒绝，`unknown` 表示可能已写入、不要自动重试。',
+            '记忆文件是纯 Markdown，可随时打开、编辑或删除，`pinned/` 内的文档由自动提炼与 Dream 整理跳过。生成的项目索引与其加载内容共用 200 行与 25,000 UTF-16 码元上限，上下文窗口低于 128K 的模型只加载 100 行与 12,500 码元（v0.29.0 起记录），项目索引的预算含其尾部提示；被索引省略的主题文件仍可按需召回。主题写入由按实际库加锁的短提交锁串行化（进程内 FIFO、跨进程共享锁），改动任何主题前先在磁盘记一个索引重建标记、成功发布生成的索引后才清除，读取遇到脏索引时至多尝试修复一次、修复失败仍可用最后一次发布的可信索引。启动不会自动迁移旧 Worktree 的记忆，迁移只由 `/memory migrate-worktree` 显式发起。Mem0 记忆不在本机落盘，写入结果分四态：`stored` 表示返回了有效的同步 ID，`accepted` 只表示异步请求被接受而非已持久化，`failed` 是明确拒绝，`unknown` 表示可能已写入、不要自动重试。',
           surfaces:
             '交互式 CLI 为主。`memory.mem0` 绑定在非交互（Headless）与 ACP 会话同样注册，但只有交互式会话能启用写入；官方 Mem0 文档未描述 Web Shell、桌面端或 Daemon 的绑定行为。',
           conditions:
-            'Auto-memory 与整理由 `memory.enableManagedAutoMemory`、`memory.enableManagedAutoDream`（默认都为 `true`）或 `/memory` 顶部开关控制；Team memory 会进入 Git diff，写入前做凭据扫描但仍需人工检查；始终生效的规则应写入 `QWEN.md`。`pinned/` 只保护受管记忆根目录下直接的顶层同名目录（大小写不敏感匹配），`memory/project/pinned/` 这类嵌套目录是普通可写记忆；自动提炼被要求保持 pinned 记录与其有效索引条目不变、Dream 整理跳过 `pinned/`，两者（含后台清理的 fork worker）在写入与编辑工具上强制该边界并覆盖经符号链接解析进 `pinned/` 的路径；只有项目 Dream worker 持有 shell 且策略只读，自动提炼与用户记忆 Dream worker 完全无 shell，用户仍可用显式 `/forget` 删除。官方注明可见的 `/dream` 命令跑在主 Agent 上，收到同样的跳过指令但尚未获得 fork worker 的逐轮工具门禁。Mem0 绑定只从系统默认、用户与系统设置读取 `memory.mem0`，工作区（项目 `.qwen/settings.json`）设置不能启用或改写；bare 模式、safe 模式、SSH 工作区、provisional 工作区与未受信任目录都不激活。`external-context` 属顶层 MCP、不经 MCP 审批门禁，与系统或用户设置、会话注入（ACP/IDE）、`--mcp-config` 中的同名服务器冲突时报错 `Configure memory.mem0 or an external-context MCP server, not both.`，而工作区设置与项目 `.mcp.json` 的同名条目被覆盖；改用内置路径时要移除手写的 MCP 配置与旧的写入确认 Hook，同 matcher 的用户 Hook 不会替代内置确认。写入需 `enableWrites: true`、交互式会话且未设 `disableAllHooks`，自动安装的 PreToolUse Hook（名为 `bundled-mem0-write-confirmation`、匹配 `mcp__external-context__context_remember`、超时 8 秒）逐条要求确认精确内容，YOLO 模式同样确认，拒绝则不发送写请求；非交互/ACP 会话与关闭 Hooks 的会话只保留检索。凭据取值优先级为进程环境变量 > `~/.qwen/.env` > `settings.env`，写进 JSON 是明文；`envKey` 与旧别名 `credentialEnv` 同时设置时名称必须一致，否则报错而不是静默选择；`timeoutMs` 默认 5000、取值 1–30000，MCP 服务器超时取其值加 5000；`baseUrl` 必须是不含凭据、query 与 fragment 的 HTTP(S) 地址，非 localhost/127.0.0.1/[::1] 的明文 HTTP 需 `allowInsecureHttp: true`；协议只在 `mem0-v2`、`mem0-v3`、`mem0-oss-2026-08` 三个完整契约间选择（另接受 `aliyun-polardb-mysql-2026-08` 等历史预设 ID，该预设保留 `top_k` 检索字段），官方声明这不等于对所有同名 Mem0 服务的通用版本兼容。PR #12891（合并提交 `abcf23a3d9b1`，2026-09-30）合入 main，随 v0.25.0（2026-10-05）发布；安装包内含 `dist/mem0/main.js` 与 `dist/mem0/write-confirmation.js`，无需另装 `@qwen-code/external-context-mem0` 或手工注册 MCP。',
+            'Auto-memory 与整理由 `memory.enableManagedAutoMemory`、`memory.enableManagedAutoDream`（默认都为 `true`）或 `/memory` 顶部开关控制；Team memory 会进入 Git diff，写入前做凭据扫描但仍需人工检查；始终生效的规则应写入 `QWEN.md`。`pinned/` 只保护受管记忆根目录下直接的顶层同名目录（大小写不敏感匹配），`memory/project/pinned/` 这类嵌套目录是普通可写记忆；自动提炼被要求保持 pinned 记录与其有效索引条目不变、Dream 整理跳过 `pinned/`，两者（含后台清理的 fork worker）在写入与编辑工具上强制该边界并覆盖经符号链接解析进 `pinned/` 的路径；只有项目 Dream worker 持有 shell 且策略只读，自动提炼与用户记忆 Dream worker 完全无 shell，用户仍可用显式 `/forget` 删除。官方注明可见的 `/dream` 命令跑在主 Agent 上，收到同样的跳过指令但尚未获得 fork worker 的逐轮工具门禁。Mem0 绑定只从系统默认、用户与系统设置读取 `memory.mem0`，工作区（项目 `.qwen/settings.json`）设置不能启用或改写；bare 模式、safe 模式、SSH 工作区、provisional 工作区与未受信任目录都不激活。`external-context` 属顶层 MCP、不经 MCP 审批门禁，与系统或用户设置、会话注入（ACP/IDE）、`--mcp-config` 中的同名服务器冲突时报错 `Configure memory.mem0 or an external-context MCP server, not both.`，而工作区设置与项目 `.mcp.json` 的同名条目被覆盖；改用内置路径时要移除手写的 MCP 配置与旧的写入确认 Hook，同 matcher 的用户 Hook 不会替代内置确认。写入需 `enableWrites: true`、交互式会话且未设 `disableAllHooks`，自动安装的 PreToolUse Hook（名为 `bundled-mem0-write-confirmation`、匹配 `mcp__external-context__context_remember`、超时 8 秒）逐条要求确认精确内容，YOLO 模式同样确认，拒绝则不发送写请求；非交互/ACP 会话与关闭 Hooks 的会话只保留检索。凭据取值优先级为进程环境变量 > `~/.qwen/.env` > `settings.env`，写进 JSON 是明文；`envKey` 与旧别名 `credentialEnv` 同时设置时名称必须一致，否则报错而不是静默选择；`timeoutMs` 默认 5000、取值 1–30000，MCP 服务器超时取其值加 5000；`baseUrl` 必须是不含凭据、query 与 fragment 的 HTTP(S) 地址，非 localhost/127.0.0.1/[::1] 的明文 HTTP 需 `allowInsecureHttp: true`；协议只在 `mem0-v2`、`mem0-v3`、`mem0-oss-2026-08` 三个完整契约间选择（另接受 `aliyun-polardb-mysql-2026-08` 等历史预设 ID，该预设保留 `top_k` 检索字段），官方声明这不等于对所有同名 Mem0 服务的通用版本兼容。PR #12891（合并提交 `abcf23a3d9b1`，2026-09-30）合入 main，随 v0.25.0（2026-10-05）发布；安装包内含 `dist/mem0/main.js` 与 `dist/mem0/write-confirmation.js`，无需另装 `@qwen-code/external-context-mem0` 或手工注册 MCP。`/memory migrate-worktree`（PR #18230，随 v0.29.0 于 2026-11-28 发布）的条件与额度：命令 `supportedModes` 为 `interactive` 与 `acp`，官方文档写“在交互式会话中运行”；前置守卫要求受管记忆可用、目录受信任、非 provisional 工作区、无执行环境且存在确认回调与中断信号，任一不满足即报 `Worktree memory migration requires a trusted session with managed memory and interactive confirmation.`（ACP 下消息级别为 warning，交互下为 error）；不带路径时提示 `Enter one old checkout or memory directory with /memory migrate-worktree <path>.`。源路径既接受旧检出目录也接受其记忆目录，符号链接与非目录一律拒绝，路径段必须符合 `projects/<encoded>/memory`（`<encoded>` 匹配 `^[a-z0-9-]+$`、大小写不敏感），目标必须落在受管记忆基目录下且与源不同。源库与目标库合计不超过 512 KiB 并要装进当前模型上下文窗口，否则报 `The memory libraries are too large for a single request with the current model.`；提议输出上限为 `min(8192, 模型输出上限, 窗口/4)` token，由一次不带可执行工具的旁路请求生成（`purpose: worktree-memory-migration`、`maxAttempts: 1`、120 秒超时），其请求与输出都不进主对话与提炼流程，系统指令把文件内容当不可信数据并禁止提议改动 `MEMORY.md`、`pinned/` 或其他记忆层，提议受 JSON schema 约束（`filename` ≤120 字符、`summary` 1–240、`content` 1–16384、`conflicts` 每条 1–240）。确认前展示源目录、目标目录、每条 Add/Update 提议与每条冲突；取消或中断输出 `Worktree memory migration cancelled.`，批准后在提交锁下复核目标与版本、逐个主题原子发布并只应用展示过的计划，成功输出 `Applied project memory changes to <n> topic file(s).`，源库始终保持只读；计划准备后主题被改动会以 `ESTALE` 失败并提示重新准备。`--worktree` 不能与 `--acp`/`--experimental-acp` 同用。',
           status: '官方确认',
           sources: [
+            'qwen-memory-v0290',
+            'qwen-memory-v0287-worktree',
+            'qwen-worktree-memory-design',
+            'qwen-memory-command-source',
+            'qwen-worktree-migration-source',
+            'qwen-memory-paths-source',
+            'qwen-memory-owner-source',
+            'qwen-worktree-startup-source',
+            'qwen-worktree-doc',
+            'qwen-v0290-release',
             'qwen-memory-v0250',
             'qwen-memory-v0247',
             'qwen-memory-v0220',
@@ -1224,21 +1244,23 @@
           entry:
             '项目或用户通过 `AGENTS.md` 提供跨会话指令；`/init` 可生成项目 `AGENTS.md`。当前命令表没有 `/memory`。',
           storage:
-            '记忆载体是用户或仓库维护的普通 Markdown 指令文件（具体位置见状态范围）；官方文档没有列出自动提炼生成的记忆目录。',
+            '记忆载体是用户或仓库维护的普通 Markdown 指令文件（具体位置见状态范围）；官方文档没有列出自动提炼生成的记忆目录。数据根下的 `AGENTS.md` 是全局 Kimi 专属指令，会随 `KIMI_CODE_HOME` 移动；Kimi 托管的 Git Worktree 存在 `$KIMI_CODE_HOME/worktrees/<repoKey>/<name>/`。',
           behavior:
             '启动时把用户、项目和目录级 `AGENTS.md` 作为 Agent 指令注入；子目录指令随文件访问路径加载。',
           scope:
-            '全局 Kimi 指令可放 `$KIMI_CODE_HOME/AGENTS.md`，跨工具指令可放 `~/.agents/AGENTS.md`，项目可放 `.kimi-code/AGENTS.md` 或 `AGENTS.md`。',
+            '全局 Kimi 指令可放 `$KIMI_CODE_HOME/AGENTS.md`（默认 `~/.kimi-code/AGENTS.md`），跨工具指令可放 `~/.agents/AGENTS.md`，项目可放 `.kimi-code/AGENTS.md` 或 `AGENTS.md`。因为没有独立的自动记忆库，Worktree 只通过检出内容影响指令：项目级 `AGENTS.md` 是仓库文件，各 Worktree 按自己检出的分支各有一份，而全局 `$KIMI_CODE_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md` 在所有 Worktree 间共用。会话数据的作用域官方写得很明确：隐式工作区的 `workspaceId` 是从项目根目录路径生成的桶名、格式为 `wd_<slug>_<sha256前12位>`，「Git 仓库的 worktree 和子目录与主检出共用一个桶」，显式创建的项目工作区改用 `wm_<uuid>`——这是会话存储的归属规则，不是记忆归属规则。',
           automation:
             '当前官方文档未列出从历史会话自动提炼和更新记忆文件的机制。',
           persistence:
-            '静态指令是普通 Markdown 文件，由用户或仓库维护；会话历史另存在 `sessions/`，不会自动等同为长期记忆。',
+            '静态指令是普通 Markdown 文件，由用户或仓库维护；会话历史另存在 `sessions/<workspaceId>/<sessionId>/`（元数据在 `state.json`、通信记录在 `agents/main/wire.jsonl`），不会自动等同为长期记忆。',
           conditions:
-            '本项确认静态跨会话指令，但自动记忆保持未确认，不从会话存储或 Agent 状态推断。',
+            '本项确认静态跨会话指令，但自动记忆保持未确认，不从会话存储或 Agent 状态推断。Worktree 一侧：`/worktree` 在 TUI 里查看、创建、切换和删除当前仓库的工作树，`kimi -w`（或 `kimi --worktree`）在 `$KIMI_CODE_HOME/worktrees/` 下新建并直接进入，可带名称与 `--worktree-base <分支|标签|提交>`，默认从 detached HEAD 检出且不带入原目录未提交改动，`-w` 也支持 print 模式；仓库根的 `.worktreeinclude` 可用 `.gitignore` 语法把被忽略的本地文件复制进新工作树（不覆盖已存在文件）。官方 Worktrees 页与数据路径页都没有为 Worktree 定义任何记忆归属或迁移规则，是否存在未公开的自动记忆仍记为未确认。',
           status: '条件项',
           sources: [
             'kimi-agents-current',
             'kimi-data-current',
+            'kimi-data-worktree-bucket',
+            'kimi-worktrees-current',
             'kimi-commands-current',
           ],
         },
@@ -1250,14 +1272,14 @@
           behavior:
             '静态 Memory 每次会话加载；Auto-memory 提炼用户偏好、反馈、项目背景和外部引用，可用自然语言要求 Remember 或 Forget。',
           scope:
-            '静态指令支持用户、项目、本地项目和 Plugin；Auto-memory 默认项目级，可选跨项目用户级。',
+            '静态指令支持用户、项目、本地项目和 Plugin；Auto-memory 默认项目级，可选跨项目用户级。静态记忆在受信任工作区内从当前工作区目录向上搜索 `AGENTS.md`、`AGENTS.local.md` 与 `.qoder/rules/**/*.md`，默认在含 `.git` 的目录停止；子目录记忆不在启动时预载，只有成功读取该子目录下的文件后才从该文件目录向上补加载。项目级 Auto-Memory 写在「当前项目对应的 Qoder 配置目录」`~/.qoder/projects/<project>/memory/`，但官方没有说明 `<project>` 目录名如何由路径推导（是按 Git 仓库、按工作目录还是按其他键），也没有说明同一仓库的多个 Git Worktree 是共用一份还是各自一份，两点都记为未确认。',
           automation:
             'Auto-memory 只在交互会话运行，需以 `QODER_MEMORY=1` 启动；用户级还需 `QODER_MEMORY_USER=1`。',
           persistence:
             '启动时读取每个活跃记忆根 `MEMORY.md` 的前 200 行或约 25KB，更细的内容放主题文件并由索引引用；`/memory` 可打开自动记忆目录，文件也可手工编辑。',
           conditions:
-            '环境变量未开启时 `/memory` 仍可管理 `AGENTS.md`，但 `/memory manage` 会提示 Auto-memory 不可用。',
-          sources: ['qoder-memory', 'qoder-commands'],
+            '环境变量未开启时 `/memory` 仍可管理 `AGENTS.md`，但 `/memory manage` 会提示 Auto-memory 不可用；显式配置的 `QODER_MEMORY` 值优先于 `settings.json`，`QODER_MEMORY_USER` 只在 Auto-memory 已开启时生效。官方 CLI Memory 页（22,337 字节）全文没有出现 worktree 一词，也没有跨 Worktree 的记忆迁移命令；官方文档索引里唯一标题含 Worktree 的页面属 Qoder 桌面产品的执行环境，是另一个 Surface，不能用来推断 CLI 的记忆归属。',
+          sources: ['qoder-memory', 'qoder-memory-storage', 'qoder-commands'],
         },
       },
       related: [
